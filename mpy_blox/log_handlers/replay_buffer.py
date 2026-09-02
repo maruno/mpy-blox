@@ -36,7 +36,7 @@ class ReplayBufferHandler(Handler):
         else:
             # Clear log file if it exists
             with suppress(OSError):
-                remove(file_path)
+                remove(LOG_FILE_PATH)
                 logger.info("Removed old persistence file")
 
             self._log_file = self._flush_needed = None
