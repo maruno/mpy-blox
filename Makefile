@@ -39,8 +39,6 @@ ESP32_ONLY_PATTERNS := \
   ./mpy_blox/sensor/\* \
   ./mpy_blox/sound/\* \
   ./mpy_blox/mqtt/update.py \
-  ./mpy_blox/mqtt/hass/on_off_toggle.py \
-  ./mpy_blox/mqtt/hass/switch.py \
   ./mpy_blox/mqtt/hass/light.py
 
 # - unix/: UNIX platform specific modules

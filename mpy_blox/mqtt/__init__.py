@@ -4,11 +4,16 @@
 
 import json
 import asyncio
-from machine import WDT, unique_id
 from logging import getLogger
-from os import uname
 from binascii import hexlify
 
+try:
+    from machine import WDT
+except ImportError:
+    # UNIX port has no WDT
+    WDT = None
+
+from mpy_blox.util import uname, unique_id
 from mpy_blox.config import config
 from mpy_blox.mqtt.protocol.client import MQTT5Client
 from mpy_blox.mqtt.protocol.message import MQTTMessage
@@ -115,7 +120,7 @@ class MQTTConnectionManager:
         asyncio.create_task(self._delay_wdt_start())
 
     async def _delay_wdt_start(self):
-        if not self.wdt_timeout:
+        if not self.wdt_timeout or WDT is None:
             return
 
         logger.info("%s WDT timeout configured, will activate in 1 cycle",

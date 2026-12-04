@@ -79,6 +79,9 @@ Be sure to set `DEVICE` when having multiple (serial) devices connected, e.g.: `
 ## UNIX platform
 Limited support for the UNIX micropython port is available. Most modules will >not< be available,
 e.g. anything to do with hardware and without the full managed app mode!
+The MQTT client and the hardware-independent Home Assistant discoverable modules are available,
+including `MQTTSwitch` — pass `pin_id=None` to get a software-only switch. OTA updates
+(`mqtt/update.py`) are ESP32-only.
 
 ### Build instructions
 Use `make dist-unix` to create a wheel file for the UNIX-platform. By default, this will create a

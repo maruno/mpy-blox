@@ -1,6 +1,6 @@
 # Plan: MQTT and MQTTSwitch support on the UNIX port
 
-Status: Not started
+Status: In progress
 
 ## Goal
 Make the MQTT client and the hardware-independent Home Assistant
@@ -25,26 +25,30 @@ the UNIX micropython port, so UNIX apps can expose MQTT controls.
   `machine.RTC()` (pulled in by `log_handlers/formatter.py`).
 
 ## Steps
-- [ ] Guard `machine` imports in `mpy_blox/mqtt/__init__.py`:
-      unix fallback for `unique_id`, `WDT` only when available
-- [ ] Guard `machine.unique_id` import in `mpy_blox/mqtt/hass/disco.py`
-- [ ] Make the pin in `MQTTOnOffTogglable` optional (`pin_id=None` ->
+- [x] Guard `machine` imports in `mpy_blox/mqtt/__init__.py`:
+      `WDT` optional; `unique_id`/`uname` via new `mpy_blox.util` helpers
+- [x] Guard `machine.unique_id` import in `mpy_blox/mqtt/hass/disco.py`
+      (same util helpers)
+- [x] Make the pin in `MQTTOnOffTogglable` optional (`pin_id=None` ->
       software state, still publishes ON/OFF); ESP32 behavior unchanged
-- [ ] Remove `on_off_toggle.py` and `switch.py` from
+- [x] Remove `on_off_toggle.py` and `switch.py` from
       `ESP32_ONLY_PATTERNS` in the Makefile
-- [ ] Build `make dist-unix` and `make dist-esp32`; verify wheel contents
+- [x] Build `make dist-unix` and `make dist-esp32`; verify wheel contents
       (switch/on_off_toggle in unix wheel, light stays out)
-- [ ] Smoke-test imports with a unix micropython build
+- [x] Smoke-test imports with a unix micropython build
 - [x] Move `mqtt/update.py` to `ESP32_ONLY_PATTERNS` — OTA update is
       ESP32-only (`machine.reset`, update channel only registered by the
       full app); the unix wheel no longer ships it
-- [ ] Update README.md UNIX section if user-facing behavior changes
+- [x] Update README.md UNIX section
 
 ## Check-ins
 - [ ] ESP32 regression check: existing MQTTSwitch users still work
 
 ## Decisions
-- `unique_id` fallback on unix: derived from `os.uname()` and hostname
+- `unique_id` fallback chain in `mpy_blox.util`: `machine.unique_id()` ->
+  `os.uname()` sysname+nodename -> first NIC MAC -> per-boot boot_id
+  (minimal UNIX builds like OpenWrt lack both `machine.unique_id` and
+  `os.uname`)
 - `light.py` remains ESP32-only
 - `mqtt/update.py` is ESP32-only (moved to `ESP32_ONLY_PATTERNS`): unix
   OTA is unsupported — `machine.reset` does not exist there and the

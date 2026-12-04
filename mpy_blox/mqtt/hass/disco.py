@@ -3,11 +3,10 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import asyncio as asyncio
-from os import uname
 from logging import getLogger
-from machine import unique_id
 from binascii import hexlify
 
+from mpy_blox.util import uname, unique_id
 from mpy_blox.config import config
 from mpy_blox.mqtt import MQTTConsumer
 from mpy_blox.mqtt.protocol.message import MQTTMessage

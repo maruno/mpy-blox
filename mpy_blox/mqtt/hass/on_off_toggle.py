@@ -4,7 +4,12 @@
 
 import asyncio
 from logging import getLogger
-from machine import Pin
+
+try:
+    from machine import Pin
+except ImportError:
+    # UNIX port: no Pin, state is kept in software only
+    Pin = None
 
 from mpy_blox.mqtt.hass.disco import MQTTMutableDiscoverable
 
@@ -18,24 +23,40 @@ class MQTTOnOffTogglable(MQTTMutableDiscoverable):
         super().__init__(name,
                          mqtt_connection,
                          discovery_prefix=discovery_prefix)
-        self.pin = Pin(pin_id, Pin.OUT)
-        self.pin.value(False)
+        if Pin is not None and pin_id is not None:
+            self.pin = Pin(pin_id, Pin.OUT)
+            self.pin.value(False)
+        else:
+            # No hardware pin (UNIX port or pin_id=None): software state
+            self.pin = None
+            self._state = False
         self.duration_reset_task = None
+
+    def _is_on(self):
+        if self.pin is not None:
+            return self.pin.value()
+        return self._state
 
     @property
     def app_state(self):
-        return 'ON' if self.pin.value() else 'OFF'
+        return 'ON' if self._is_on() else 'OFF'
 
     def _turn_on(self):
-        self.pin.value(True)
+        if self.pin is not None:
+            self.pin.value(True)
+        else:
+            self._state = True
 
     def turn_on(self):
         logger.info("%s Turning on", self)
         self._turn_on()
         asyncio.create_task(self.publish_state())
-    
+
     def _turn_off(self):
-        self.pin.value(False)
+        if self.pin is not None:
+            self.pin.value(False)
+        else:
+            self._state = False
 
     def turn_off(self):
         logger.info("%s Turning off", self)
@@ -44,9 +65,7 @@ class MQTTOnOffTogglable(MQTTMutableDiscoverable):
 
     def toggle(self):
         logger.info("%s Toggling", self)
-        value = self.pin.value
-        new_value = not value()
-        if new_value:
+        if not self._is_on():
             self.turn_on()
         else:
             self.turn_off()
@@ -79,7 +98,7 @@ class MQTTOnOffTogglable(MQTTMutableDiscoverable):
             self.duration_reset_task.cancel()
             self.duration_reset_task = None
 
-        if 'duration' in cmd and self.pin.value():
+        if 'duration' in cmd and self._is_on():
             self.duration_reset_task = asyncio.create_task(
                 self.reset_after_duration(cmd['duration']))
 
