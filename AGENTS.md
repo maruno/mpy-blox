@@ -88,5 +88,17 @@ Working rules:
   does not touch hardware. Deploying, provisioning, purging or resetting a
   device (`deploy-*`, `provision`, `unprovision`, `purge-*`, `repl`) happens
   only with the user's explicit go-ahead for that step.
+- Any operation that touches an actual device — even read-only inspection
+  over SSH, e.g. running `micropython -c ...`, `ps` or reading runtime state
+  on an OpenWrt/UNIX host or an ESP32 board — must be proposed first with
+  the exact command and its purpose, and the agent waits for the user's
+  explicit approval before running it. Each device port differs, so never
+  assume a check is harmless; ask. Local builds and local unix-micropython
+  runs on the dev machine are fine without asking.
+  A scoped standing approval also counts as explicit approval: e.g. "you
+  may explore linksys read-only, change nothing" pre-approves read-only
+  commands on that device without asking again per command. Anything
+  outside the stated scope (writes, deploys, resets, other devices) still
+  needs its own approval.
 - When a plan step needs a runtime test on a device, hand it to the user with
   the exact command and what to look for.
