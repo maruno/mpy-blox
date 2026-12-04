@@ -35,14 +35,17 @@ the UNIX micropython port, so UNIX apps can expose MQTT controls.
 - [ ] Build `make dist-unix` and `make dist-esp32`; verify wheel contents
       (switch/on_off_toggle in unix wheel, light stays out)
 - [ ] Smoke-test imports with a unix micropython build
+- [x] Move `mqtt/update.py` to `ESP32_ONLY_PATTERNS` — OTA update is
+      ESP32-only (`machine.reset`, update channel only registered by the
+      full app); the unix wheel no longer ships it
 - [ ] Update README.md UNIX section if user-facing behavior changes
 
 ## Check-ins
 - [ ] ESP32 regression check: existing MQTTSwitch users still work
 
 ## Decisions
-- `unique_id` fallback on unix: derived from `os.uname()`
+- `unique_id` fallback on unix: derived from `os.uname()` and hostname
 - `light.py` remains ESP32-only
-
-## Open questions
-- Guard `machine.reset` in `mqtt/update.py` too, or leave import-on-demand?
+- `mqtt/update.py` is ESP32-only (moved to `ESP32_ONLY_PATTERNS`): unix
+  OTA is unsupported — `machine.reset` does not exist there and the
+  limited unix core never registers an update channel

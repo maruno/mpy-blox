@@ -28,6 +28,8 @@ endif
 # - sensor/: Hardware sensor drivers
 # - sound/: Sound/I2S hardware modules
 # - mqtt/hass/*.py: HASS modules with direct hardware inputs
+# - mqtt/update.py: OTA update needs machine.reset and a registered update
+#   channel, both only available in the full ESP32 app
 ESP32_ONLY_PATTERNS := \
   ./mpy_blox/app.py \
   ./mpy_blox/config/secure_nvs.py \
@@ -36,6 +38,7 @@ ESP32_ONLY_PATTERNS := \
   ./mpy_blox/serial/\* \
   ./mpy_blox/sensor/\* \
   ./mpy_blox/sound/\* \
+  ./mpy_blox/mqtt/update.py \
   ./mpy_blox/mqtt/hass/on_off_toggle.py \
   ./mpy_blox/mqtt/hass/switch.py \
   ./mpy_blox/mqtt/hass/light.py
