@@ -131,9 +131,7 @@ dmypy.json
 # PyMakr
 pymakr.conf
 
-# Mpy_blox user config files
-settings.json
-provision.json
-
-# Mpy_blox user main
-user_main.py
+# Mpy_blox local device config and user mains, incl. *.<device> variants
+settings.json*
+provision.json*
+user_main*

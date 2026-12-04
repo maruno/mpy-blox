@@ -53,6 +53,11 @@ Working rules:
    Use `- [ ]` / `- [~]` / `- [x]` checkbox states; `- [x]` on a check-in only
    after human review. Check-in state lives only in the plan file, never in
    commit messages.
+6. Plans are public: this repo is open source, so a committed plan describes
+   framework work only, written generically — no device names, IPs,
+   credentials, or `user_main` content. Device-specific app work (the
+   git-ignored `settings.json*` / `provision.json*` / `user_main*.py`
+   files) is planned outside the repo, not in a committed PLN file.
 
 ## Repo conventions
 
