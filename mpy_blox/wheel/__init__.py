@@ -5,6 +5,7 @@
 import logging
 import re
 import os
+import sys
 
 from mpy_blox.os import makedirs
 from mpy_blox.wheel.info import WheelPackage
@@ -53,10 +54,19 @@ def list_installed(prefix=None):
 
 
 def pkg_info(name, prefix=None):
-    prefix = prefix or DEFAULT_PREFIX
-    for pkg in list_installed(prefix):
-        if pkg.name == name:
-            return pkg
+    # ESP32 installs wheels into /lib; on the UNIX port the app adds its
+    # lib folder (e.g. ./lib) to sys.path instead — search both
+    if prefix is not None:
+        prefixes = [prefix]
+    else:
+        prefixes = [DEFAULT_PREFIX] + list(sys.path)
+
+    for prefix in prefixes:
+        if prefix and not prefix.endswith('/'):
+            prefix += '/'
+        for pkg in list_installed(prefix):
+            if pkg.name == name:
+                return pkg
 
 
 def install(wheel_file, prefix=None):
