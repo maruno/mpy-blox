@@ -40,6 +40,10 @@ retained status topic with an LWT.
   (now-playing, status) is a separate concern
 - Minimal MQTT5 Will: topic + payload + QoS + retain, empty Will
   properties (no will-delay / message-expiry initially)
+- rmqttd quirk (verified against the live broker): the empty Will
+  Properties length byte must be written AFTER the Client Identifier in
+  the CONNECT payload; the spec's variable-header position is rejected
+  with CONNACK 0x88
 - Base topic is a plain constructor argument (e.g. `turntable` -> topics
   `turntable/<event>`); no global config default
 

@@ -240,13 +240,14 @@ class MQTT5Client:
         # TODO CONNECT properties
         write(b'\x00')  # No properties / 0 length
 
-        if will:
-            write(b'\x00')  # Empty Will properties / 0 length
-
         # CONNECT payload
         write(client_id)
 
         if will:
+            # Will properties length byte goes after the client identifier
+            # (this is what rmqttd expects; the MQTT 5.0 spec puts it in the
+            # variable header, which rmqttd rejects with 0x88)
+            write(b'\x00')  # Empty Will properties / 0 length
             write(will_topic)
             write(will_payload)
 
