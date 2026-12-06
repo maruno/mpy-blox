@@ -1,6 +1,6 @@
 # Plan: MQTT event publisher + Last Will (LWT) support
 
-Status: In progress
+Status: Finished
 
 ## Goal
 Give apps two generic MQTT primitives the inconvenience-player contract
@@ -33,7 +33,7 @@ retained status topic with an LWT.
       snippet for both features
 
 ## Check-ins
-- [ ] API + CONNECT encoding reviewed before private PLN2 builds on it
+- [x] API + CONNECT encoding reviewed before private PLN2 builds on it
 
 ## Decisions
 - Events are unretained, QoS 0 — transient by design; retained state
