@@ -31,6 +31,8 @@ class MQTTOnOffTogglable(MQTTMutableDiscoverable):
             self.pin = None
             self._state = False
         self.duration_reset_task = None
+        # Pushed notification for state changes; waiters clear it
+        self.state_changed = asyncio.Event()
 
     def _is_on(self):
         if self.pin is not None:
@@ -50,6 +52,7 @@ class MQTTOnOffTogglable(MQTTMutableDiscoverable):
     def turn_on(self):
         logger.info("%s Turning on", self)
         self._turn_on()
+        self.state_changed.set()
         asyncio.create_task(self.publish_state())
 
     def _turn_off(self):
@@ -61,6 +64,7 @@ class MQTTOnOffTogglable(MQTTMutableDiscoverable):
     def turn_off(self):
         logger.info("%s Turning off", self)
         self._turn_off()
+        self.state_changed.set()
         asyncio.create_task(self.publish_state())
 
     def toggle(self):

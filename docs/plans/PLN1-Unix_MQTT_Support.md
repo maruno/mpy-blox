@@ -31,6 +31,9 @@ the UNIX micropython port, so UNIX apps can expose MQTT controls.
       (same util helpers)
 - [x] Make the pin in `MQTTOnOffTogglable` optional (`pin_id=None` ->
       software state, still publishes ON/OFF); ESP32 behavior unchanged
+- [x] Push state changes via `state_changed` asyncio.Event on the
+      togglable (set in `turn_on`/`turn_off`), so apps can
+      `await event.wait()` instead of polling `app_state`
 - [x] Remove `on_off_toggle.py` and `switch.py` from
       `ESP32_ONLY_PATTERNS` in the Makefile
 - [x] Build `make dist-unix` and `make dist-esp32`; verify wheel contents
