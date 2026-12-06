@@ -43,10 +43,15 @@ class MQTTConnectionManager:
         mqtt_cfg = {}
         mqtt_cfg.update(config[config_key])
 
+        # Optional Last Will, e.g. {"topic": "turntable/status",
+        # "payload": "offline", "retain": true}
+        will = mqtt_cfg.pop('will', None)
+
         self.mqtt_client = MQTT5Client(
             client_id=self.client_id,
             password=config[config_key + '.password'],
-            **config[config_key])
+            will=will,
+            **mqtt_cfg)
 
     @classmethod
     def get_connection(cls, name=None):

@@ -83,6 +83,24 @@ The MQTT client and the hardware-independent Home Assistant discoverable modules
 including `MQTTSwitch` — pass `pin_id=None` to get a software-only switch. OTA updates
 (`mqtt/update.py`) are ESP32-only.
 
+### MQTT events and Last Will
+Apps can publish named, unretained events under a base topic with
+`mqtt.event.MQTTEventPublisher`:
+
+```python
+from mpy_blox.mqtt import MQTTConnectionManager
+from mpy_blox.mqtt.event import MQTTEventPublisher
+
+mqtt_conn = MQTTConnectionManager.get_connection()
+await mqtt_conn.connect()
+events = MQTTEventPublisher(mqtt_conn, 'turntable')
+await events.fire('needle_drop', {'ts': 1767580800})  # -> turntable/needle_drop
+```
+
+The MQTT client also supports a Last Will: add a `will` dict to the `mqtt` config
+(e.g. `{"topic": "turntable/status", "payload": "offline", "retain": true}`) and the
+broker publishes it if the device disconnects ungracefully.
+
 ### Build instructions
 Use `make dist-unix` to create a wheel file for the UNIX-platform. By default, this will create a
 wheel for the x64-architecture! You can specify the platform manually using `UNIX_MARCH` with one

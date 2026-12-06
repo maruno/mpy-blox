@@ -1,6 +1,6 @@
 # Plan: MQTT event publisher + Last Will (LWT) support
 
-Status: Not started
+Status: In progress
 
 ## Goal
 Give apps two generic MQTT primitives the inconvenience-player contract
@@ -19,17 +19,17 @@ retained status topic with an LWT.
 - README UNIX-port / MQTT section.
 
 ## Steps
-- [ ] `MQTT5Client.__init__` accepts optional `will` (topic, payload, qos,
+- [x] `MQTT5Client.__init__` accepts optional `will` (topic, payload, qos,
       retain); `_connect()` sets the Will flag/QoS/retain connect bits and
       appends Will properties (empty) + Will topic/payload to CONNECT
-- [ ] New module `mpy_blox/mqtt/event.py`: `MQTTEventPublisher(mqtt_conn,
+- [x] New module `mpy_blox/mqtt/event.py`: `MQTTEventPublisher(mqtt_conn,
       base_topic)` with `async fire(event, payload=None)` publishing
       `MQTTMessage('{base}/{event}', payload)` (JSON-encoded when not
       str/bytes), QoS 0, unretained
-- [ ] Local unix-micropython smoke tests: CONNECT contains the Will fields
+- [x] Local unix-micropython smoke tests: CONNECT contains the Will fields
       and the broker delivers the LWT on ungraceful close; event
       topic/payload encoding
-- [ ] `make dist-unix` + `make dist-esp32`, verify wheel contents; README
+- [x] `make dist-unix` + `make dist-esp32`, verify wheel contents; README
       snippet for both features
 
 ## Check-ins

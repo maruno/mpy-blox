@@ -18,7 +18,8 @@ from mpy_blox.mqtt.protocol.const import (
     CLEAN_FLAG, CONNACK, CONNECT, DISCONNECT, PASSWORD_FLAG,
     PINGREQ, PINGRESP, PUBLISH,
     REASON_GRANTED_QOS_0, REASON_GRANTED_QOS_1, REASON_GRANTED_QOS_2,
-    REASON_SUCCESS, SUBACK, SUBSCRIBE, USERNAME_FLAG) 
+    REASON_SUCCESS, SUBACK, SUBSCRIBE, USERNAME_FLAG,
+    WILL_FLAG, WILL_RETAIN_FLAG) 
 from mpy_blox.mqtt.protocol.exc import ErrorWithMQTTReason, MQTTConnectionRefused
 from mpy_blox.mqtt.protocol.message import MQTTMessage
 
@@ -35,6 +36,7 @@ class MQTT5Client:
                  ssl=False, ssl_params=None,
                  username=None, password=None,
                  keep_alive_interval=None,
+                 will=None,
                  on_pong=None):
         self.server = server
         self.port = port
@@ -44,6 +46,9 @@ class MQTT5Client:
         self.username = username
         self.password = password
         self.keep_alive_interval = keep_alive_interval
+        # Last Will: dict with topic, payload and optional qos (0-2) and
+        # retain (bool), sent by the broker if we disconnect ungracefully
+        self.will = will
         self.on_pong = on_pong
 
         # Communication helpers
@@ -179,10 +184,23 @@ class MQTT5Client:
         # Calculate remaining length
         remaining_length = 11  # Mandatory fields variable header
         # TODO += Properties length
-        # TODO += Will payload
 
         client_id = encode_string(self.client_id)
         remaining_length += len(client_id)
+
+        will = self.will
+        will_topic = None
+        will_payload = None
+        if will:
+            # Empty Will properties + Will topic + Will payload
+            remaining_length += 1
+            will_topic = encode_string(will['topic'])
+            remaining_length += len(will_topic)
+            will_payload = will['payload']
+            if isinstance(will_payload, str):
+                will_payload = will_payload.encode()
+            will_payload = len(will_payload).to_bytes(2, 'big') + will_payload
+            remaining_length += len(will_payload)
 
         username = None
         if self.username:
@@ -208,7 +226,11 @@ class MQTT5Client:
             connect_flags |= USERNAME_FLAG
         if self.password:
             connect_flags |= PASSWORD_FLAG
-        # TODO Will flags
+        if will:
+            connect_flags |= WILL_FLAG
+            connect_flags |= (will.get('qos', 0) << 3) & 0x18  # Will QoS bits
+            if will.get('retain'):
+                connect_flags |= WILL_RETAIN_FLAG
         write(bytes((connect_flags,)))
 
         # CONNECT variable header: keep alive
@@ -218,10 +240,15 @@ class MQTT5Client:
         # TODO CONNECT properties
         write(b'\x00')  # No properties / 0 length
 
+        if will:
+            write(b'\x00')  # Empty Will properties / 0 length
+
         # CONNECT payload
         write(client_id)
 
-        # TODO Will payload
+        if will:
+            write(will_topic)
+            write(will_payload)
 
         if username:
             write(username)
