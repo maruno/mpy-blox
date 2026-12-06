@@ -1,6 +1,6 @@
 # Plan: AsyncProcess self-reaping, `running`, safe close
 
-Status: In progress
+Status: Finished
 
 ## Goal
 Make `mpy_blox.unix.async_process.AsyncProcess` track child liveness
@@ -34,7 +34,7 @@ pipe EOF, and make `close()` concurrency-safe.
 - [x] Private PLN1: turntable `_monitor` switched to `while proc.running:`
 
 ## Check-ins
-- [ ] Runtime test on linksys after deploy (user runs device commands)
+- [x] Runtime test on linksys after deploy (user runs device commands)
 
 ## Decisions
 - Reaper polls every 50ms (WNOHANG), no dedicated signalfd
