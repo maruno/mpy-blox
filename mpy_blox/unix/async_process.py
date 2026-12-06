@@ -18,7 +18,7 @@ libc = ffi.open("libc.so.6")
 # Load FFI C functions
 # int posix_spawnp(pid_t *restrict pid, const char *restrict path, const posix_spawn_file_actions_t *restrict file_actions, const posix_spawnattr_t *restrict attrp, char *const argv[restrict], char *const envp[restrict]);
 posix_spawnp = libc.func('i', 'posix_spawnp', 'pppppp')
-# int posix_spawn_file_actions_init(posix_spawn_file_actions_t *file_actions); 
+# int posix_spawn_file_actions_init(posix_spawn_file_actions_t *file_actions);
 posix_spawn_file_actions_init = libc.func('i', 'posix_spawn_file_actions_init', 'p')
 # int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *file_actions);
 posix_spawn_file_actions_destroy = libc.func('i', 'posix_spawn_file_actions_destroy', 'p')
@@ -32,7 +32,7 @@ kill = libc.func('i', 'kill', 'ii')
 pipe = libc.func('i', 'pipe', 'p')
 # int close(int fildes);
 close = libc.func('i', 'close', 'i')
-# pid_t wait(int *stat_loc);
+# pid_t waitpid(pid_t pid, int *stat_loc, int options);
 waitpid = libc.func('i', 'waitpid', 'ipi')
 # ssize_t read(int fd, void buf[.count], size_t count)
 read = libc.func('i', 'read', 'ipi')
@@ -74,7 +74,7 @@ class AsyncFDStream:
         self.fd = fd
         self.check_ms = check_ms
 
-        self.poller = poller = select.poll() 
+        self.poller = poller = select.poll()
         poller.register(self.fd, self.mode_mask)
 
     async def wait(self):
@@ -105,6 +105,8 @@ class AsyncProcess:
     def __init__(self, program: str, *args: str,
                  stdout: bool = True, stderr: bool = False) -> None:
         self.exit_code: int | None = None
+        self._wait_task = None
+        self._kill_task = None
 
         file_actions: bytearray | None = None
         try:
@@ -168,6 +170,33 @@ class AsyncProcess:
 
         logger.info("Process opened: %s", self.pid)
 
+        # Background reaper: tracks liveness without anyone reading pipes
+        self._wait_task = asyncio.create_task(self._reap_loop())
+
+    @property
+    def running(self) -> bool:
+        return self.exit_code is None
+
+    async def _reap_loop(self):
+        pid = self.pid
+        status = bytearray(4)
+        while waitpid(pid, status, WNOHANG) != pid:
+            await sleep_ms(50)
+
+        # Parse the child exit status
+        i_status: int = struct.unpack('i', status)[0]
+        if i_status & 0x7F == 0:
+            # Normal exit, without signal
+            self.exit_code = (i_status >> 8) & 0xFF
+        else:
+            # Signal termination.
+            # A negative exit_code value -N indicates termination by signal N.
+            self.exit_code = -(i_status & 0x7F)
+
+        if self._kill_task is not None:
+            self._kill_task.cancel()
+            self._kill_task = None
+
     async def close(self) -> int:
         if self.exit_code is not None:
             return self.exit_code
@@ -184,34 +213,17 @@ class AsyncProcess:
         kill(pid, SIGTERM)
 
         # Prepare to kill the child if it's stuck
-        async def kill_after_10s():
-            await sleep(10)
-            logger.warning("Escalating to SIGKILL for child pid %s", pid)
-            kill(pid, SIGKILL)
+        if self._kill_task is None:
+            async def kill_after_10s():
+                await sleep(10)
+                logger.warning("Escalating to SIGKILL for child pid %s", pid)
+                kill(pid, SIGKILL)
 
-        kill_task = asyncio.create_task(kill_after_10s())
+            self._kill_task = asyncio.create_task(kill_after_10s())
 
-        # Now reap the exit status of the process by polling
-        status = bytearray(4)
-        child_exited = False
-        while not child_exited:
-            retval = waitpid(pid, status, WNOHANG)
-            child_exited = retval == pid
-            if not child_exited:
-                await sleep_ms(10)
-
-        # Process finished, revoke license to kill
-        kill_task.cancel()
-
-        # Now parse the child exit status
-        i_status: int = struct.unpack('i', status)[0]
-        if i_status & 0x7F == 0:
-            # Normal exit, without signal
-            self.exit_code = (i_status >> 8) & 0xFF
-        else:
-            # Signal termination.
-            # A negative exit_code value -N indicates termination by signal N.
-            self.exit_code = -(i_status & 0x7F)
+        # Wait for the reaper to observe the exit (single reaper, so
+        # concurrent close() calls are safe and idempotent)
+        await self._wait_task
 
         return self.exit_code
 

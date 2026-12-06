@@ -101,7 +101,7 @@ from mpy_blox.unix.async_process import AsyncProcess
 async def user_main():
     async with AsyncProcess('bash', '-c', 'echo "line 1"; sleep 1; echo "line 2"; sleep 1; echo "line 3"',
                       stdout=True, stderr=False) as p:
-        while True:
+        while p.running:
             line = await p.stdout.read()
             if not line:
                 break
