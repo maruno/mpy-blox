@@ -13,7 +13,7 @@ from mpy_blox.mqtt.protocol import (
     decode_string,
     encode_control_packet_fixed_header,
     encode_string)
-from mpy_blox.mqtt.protocol.const import PUBLISH
+from mpy_blox.mqtt.protocol.const import PUBLISH, PUBLISH_RETAIN_FLAG
 
 
 @micropython.viper
@@ -113,7 +113,10 @@ class MQTTMessage:
         remaining_length += 1
 
         header = encode_control_packet_fixed_header(PUBLISH, remaining_length)
-        # TODO encode and add retain and qos to header
+        # Encode retain and qos flags into the fixed header first byte
+        flags = PUBLISH_RETAIN_FLAG if self.retain else 0
+        flags |= (self.qos & 0b11) << 1
+        header = bytes((header[0] | flags,)) + header[1:]
 
         packet = header + topic
         if self.qos != 0:
