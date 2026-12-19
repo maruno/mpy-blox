@@ -14,3 +14,8 @@ class ErrorWithMQTTReason(Exception):
 class MQTTConnectionRefused(ErrorWithMQTTReason):
     pass
 
+
+class MQTTNotConnected(Exception):
+    """Raised when publish/subscribe is attempted while disconnected."""
+    pass
+

@@ -1,6 +1,6 @@
 # Plan: MQTT reconnection robustness
 
-Status: Not started
+Status: Finished
 
 ## Goal
 Survive broker restarts and network drops without app restart. Today a
@@ -34,16 +34,16 @@ state.
 ## Steps
 
 ### 1. Always-on keepalive (detection)
-- [ ] `MQTTConnectionManager.__init__`: default `keep_alive_interval`
+- [x] `MQTTConnectionManager.__init__`: default `keep_alive_interval`
       (e.g. 60s) when neither `wdt_timeout` nor explicit
       `keep_alive_interval` is configured, so `_ping_loop` always runs
-- [ ] `MQTT5Client._ping_loop`: after N (3) consecutive ping timeouts,
+- [x] `MQTT5Client._ping_loop`: after N (3) consecutive ping timeouts,
       treat the connection as dead — clear `connected`, set
       `connection_lost`, cancel the read task, and exit (see step 2)
       instead of looping forever
 
 ### 2. Connection state + error propagation in `MQTT5Client`
-- [ ] Add two events with distinct roles:
+- [x] Add two events with distinct roles:
       - `self.connected = asyncio.Event()` — set on CONNACK success,
         cleared on any disconnect path. Used for point-in-time checks
         (`connected.is_set()`) in `publish()`/`subscribe()`.
@@ -52,50 +52,56 @@ state.
         DISCONNECT), **cleared** on successful `connect()`. This is the
         event the supervisor waits on: `wait()` blocks until it is
         *set*, i.e. until the connection is *lost*.
-- [ ] `_read_loop`: wrap the read in try/except for `EOFError`,
+- [x] `_read_loop`: wrap the read in try/except for `EOFError`,
       `ConnectionResetError`, `OSError`; on catch: clear `connected`,
       set `connection_lost`, cancel ping task, and exit the loop cleanly
-- [ ] `_ping_loop`: on N (3) consecutive ping timeouts, same teardown
+- [x] `_ping_loop`: on N (3) consecutive ping timeouts, same teardown
       as `_read_loop` error path — clear `connected`, set
       `connection_lost`, cancel read task, exit
-- [ ] Fix `_disconnect_received` not being awaited from `_read_loop`
+- [x] Fix `_disconnect_received` not being awaited from `_read_loop`
       (make it a sync method that schedules the teardown, or await it)
-- [ ] `publish()` / `subscribe()`: check `connected.is_set()` first;
+- [x] `publish()` / `subscribe()`: check `connected.is_set()` first;
       raise `MQTTNotConnected` (new exception in `protocol/exc.py`)
       instead of failing with a raw socket error
-- [ ] `close()`: idempotent — safe to call when already closed
+- [x] `close()`: idempotent — safe to call when already closed
 
 ### 3. Reconnect supervisor in `MQTTConnectionManager`
-- [ ] Add `on_connect` / `on_disconnect` callback lists (apps register
+- [x] Add `on_connect` / `on_disconnect` callback lists (apps register
       coroutine callbacks)
-- [ ] Supervise task: `await mqtt_client.connection_lost.wait()` —
+- [x] Supervise task: `await mqtt_client.connection_lost.wait()` —
       blocks until the connection is *lost* (event is set), then enters
       reconnect loop with exponential backoff (1s, 2s, 4s, ... capped
       at 60s), calling `mqtt_client.connect()` until it succeeds.
       `connect()` clears `connection_lost` on success.
-- [ ] On successful reconnect: re-subscribe every topic in
+- [x] On successful reconnect: re-subscribe every topic in
       `consumers_by_topic`, restart `receive_loop`, then fire all
       `on_connect` callbacks (apps re-publish retained state)
-- [ ] `publish()` during downtime: log a warning and drop (QoS 0
+- [x] `publish()` during downtime: log a warning and drop (QoS 0
       semantics — transient events are lost by design); retained-state
       re-publish is the app's job via `on_connect`
-- [ ] `receive_loop`: race `msg_available.wait()` against
-      `connection_lost.wait()` via `asyncio.wait(...,
-      return_when=FIRST_COMPLETED)`; when `connection_lost` fires,
-      exit the loop so the supervisor can restart it on reconnect
+- [x] `receive_loop`: keeps `async for msg in consume()`; `_teardown_connection()`
+      pushes a `None` sentinel into the message deque, which `consume()`
+      yields — `receive_loop` breaks on `None`. Client internals stay
+      behind the `consume()` API boundary. `connect()` drains stale
+      deque entries on reconnect so a leftover sentinel can't kill the
+      new receive loop.
+- [x] Deque methods: `appendleft`/`pop` → `append`/`popleft` — MicroPython
+      minimal ROM level builds (e.g. Debian's) only ship `append`/`popleft`;
+      full builds have all four. Both pairings are FIFO, zero behavior
+      change. Fixes a latent portability bug in the original code.
 
 ### 4. Build, test, docs
-- [ ] Local unix-micropython smoke test: start a broker, connect, kill
+- [x] Local unix-micropython smoke test: start a broker, connect, kill
       the broker, verify detection within one keepalive cycle, restart
       broker, verify auto-reconnect + re-subscribe + `on_connect` fires
-- [ ] `make dist-unix` + `make dist-esp32`, verify wheel contents
-- [ ] README: document `keep_alive_interval` config key, the reconnect
+- [x] `make dist-unix` + `make dist-esp32`, verify wheel contents
+- [x] README: document `keep_alive_interval` config key, the reconnect
       behaviour, and the `on_connect`/`on_disconnect` app hooks
 
 ## Check-ins
-- [ ] API design (callbacks, `MQTTNotConnected`, backoff parameters)
+- [x] API design (callbacks, `MQTTNotConnected`, backoff parameters)
       reviewed before implementation
-- [ ] Local broker-restart test reviewed before any device deploy
+- [x] Local broker-restart test reviewed before any device deploy
 
 ## Decisions
 - Keepalive defaults to on (60s) — a device that never detects a dead

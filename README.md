@@ -101,6 +101,23 @@ The MQTT client also supports a Last Will: add a `will` dict to the `mqtt` confi
 (e.g. `{"topic": "turntable/status", "payload": "offline", "retain": true}`) and the
 broker publishes it if the device disconnects ungracefully.
 
+### MQTT reconnection
+
+The client automatically detects connection loss (via keepalive pings, default
+60s — override with `keep_alive_interval` in the `mqtt` config) and reconnects
+with exponential backoff (1s → 60s cap). On reconnect it re-subscribes all
+topics and fires registered callbacks so apps can re-publish retained state:
+
+```python
+async def republish_status():
+    await mqtt_conn.publish(MQTTMessage('mydevice/status', 'online', retain=True))
+
+mqtt_conn.add_on_connect(republish_status)
+```
+
+Publishes during downtime are dropped with a warning (QoS 0 semantics).
+`add_on_disconnect(callback)` fires when the connection is lost.
+
 ### Build instructions
 Use `make dist-unix` to create a wheel file for the UNIX-platform. By default, this will create a
 wheel for the x64-architecture! You can specify the platform manually using `UNIX_MARCH` with one

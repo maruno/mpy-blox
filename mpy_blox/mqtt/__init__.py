@@ -28,6 +28,9 @@ class MQTTConnectionManager:
         self.consumers_by_topic = {}
         self.name = name
         self.receive_task = None
+        self.supervise_task = None
+        self.on_connect_callbacks = []
+        self.on_disconnect_callbacks = []
 
         config_key = 'mqtt'
         if name != 'default':
@@ -39,6 +42,10 @@ class MQTTConnectionManager:
                 self.wdt_timeout / 1000)
         except KeyError:
             self.wdt_timeout = None
+            # Default keepalive so dead connections are always detected,
+            # even when neither wdt_timeout nor keep_alive_interval is set
+            if 'keep_alive_interval' not in config[config_key]:
+                config[config_key]['keep_alive_interval'] = 60
 
         mqtt_cfg = {}
         mqtt_cfg.update(config[config_key])
@@ -70,6 +77,16 @@ class MQTTConnectionManager:
         return '{}-{}'.format(uname().sysname,
                               hexlify(unique_id()).decode())
 
+    def add_on_connect(self, callback):
+        """Register a coroutine callback fired after each successful
+        (re)connect. Use this to re-publish retained state."""
+        self.on_connect_callbacks.append(callback)
+
+    def add_on_disconnect(self, callback):
+        """Register a coroutine callback fired when the connection is
+        lost, before reconnect attempts begin."""
+        self.on_disconnect_callbacks.append(callback)
+
     async def subscribe(self, topic, consumer):
         logger.info("Subscribing to %s", topic)
         consumers_by_topic = self.consumers_by_topic
@@ -80,8 +97,9 @@ class MQTTConnectionManager:
 
         subscribed = bool(topic_consumers)
         topic_consumers.add(consumer)
-        if not subscribed:
+        if not subscribed and self.mqtt_client.connected.is_set():
             await self.mqtt_client.subscribe(topic)
+        # If not connected, the supervisor re-subscribes on reconnect
 
     async def unsubscribe(self, topic, consumer):
         topic_consumers = self.consumers_by_topic.get(topic, set())
@@ -90,11 +108,19 @@ class MQTTConnectionManager:
             await self.mqtt_client.unsubscribe(topic)
 
     async def publish(self, msg: MQTTMessage):
+        if not self.mqtt_client.connected.is_set():
+            logger.warning("%s Dropping publish to %s: not connected",
+                           self, msg.topic)
+            return
         await self.mqtt_client.publish(msg)
 
     async def receive_loop(self):
-        msg: MQTTMessage
         async for msg in self.mqtt_client.consume():
+            if msg is None:
+                # Sentinel: connection lost, supervisor will restart us
+                logger.info("%s Receive loop exiting: connection lost", self)
+                break
+
             topic = msg.topic
             topic_consumers = self.consumers_by_topic.get(topic, set())
             if not topic_consumers:
@@ -117,12 +143,60 @@ class MQTTConnectionManager:
                                    for consumer in topic_consumers],
                                  return_exceptions=True)
 
-
     async def connect(self):
         await self.mqtt_client.connect()
         logger.info("%s Connected", self)
         self.receive_task = asyncio.create_task(self.receive_loop())
+        self.supervise_task = asyncio.create_task(self._supervise())
         asyncio.create_task(self._delay_wdt_start())
+
+    async def _fire_callbacks(self, callbacks, label):
+        """Run coroutine callbacks concurrently, logging any failures."""
+        async def run(cb):
+            try:
+                await cb()
+            except Exception:
+                logger.exception("%s callback failed", label)
+        await asyncio.gather(*[run(cb) for cb in callbacks])
+
+    async def _supervise(self):
+        """Reconnect supervisor: waits for connection loss, then
+        reconnects with exponential backoff, re-subscribes all topics,
+        restarts receive_loop, and fires on_connect callbacks."""
+        while True:
+            await self.mqtt_client.connection_lost.wait()
+            logger.warning("%s Connection lost, starting reconnect", self)
+
+            await self._fire_callbacks(self.on_disconnect_callbacks,
+                                       "on_disconnect")
+
+            backoff = 1
+            while True:
+                try:
+                    await self.mqtt_client.connect()
+                    logger.info("%s Reconnected", self)
+                    break
+                except Exception as e:
+                    logger.warning("%s Reconnect failed: %s, retrying in %ds",
+                                   self, e, backoff)
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, 60)
+
+            # Re-subscribe all tracked topics concurrently
+            async def resub(topic):
+                try:
+                    await self.mqtt_client.subscribe(topic)
+                except Exception:
+                    logger.exception("Re-subscribe to %s failed", topic)
+            await asyncio.gather(*[resub(t) for t in self.consumers_by_topic])
+
+            # Restart receive loop
+            if self.receive_task:
+                self.receive_task.cancel()
+            self.receive_task = asyncio.create_task(self.receive_loop())
+
+            # Fire on_connect callbacks (apps re-publish retained state)
+            await self._fire_callbacks(self.on_connect_callbacks, "on_connect")
 
     async def _delay_wdt_start(self):
         if not self.wdt_timeout or WDT is None:
@@ -137,11 +211,15 @@ class MQTTConnectionManager:
         self.mqtt_client.on_pong = wdt.feed
 
     async def disconnect(self):
+        if self.supervise_task:
+            self.supervise_task.cancel()
+            self.supervise_task = None
+
         receive_task = self.receive_task
         if receive_task is None:
             return # NO-OP, not connected?
 
-        await self.mqtt_client.disconnect()
+        await self.mqtt_client.close()
         receive_task.cancel()
         self.receive_task = None
 

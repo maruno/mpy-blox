@@ -20,7 +20,9 @@ from mpy_blox.mqtt.protocol.const import (
     REASON_GRANTED_QOS_0, REASON_GRANTED_QOS_1, REASON_GRANTED_QOS_2,
     REASON_SUCCESS, SUBACK, SUBSCRIBE, USERNAME_FLAG,
     WILL_FLAG, WILL_RETAIN_FLAG) 
-from mpy_blox.mqtt.protocol.exc import ErrorWithMQTTReason, MQTTConnectionRefused
+from mpy_blox.mqtt.protocol.exc import (ErrorWithMQTTReason,
+                                        MQTTConnectionRefused,
+                                        MQTTNotConnected)
 from mpy_blox.mqtt.protocol.message import MQTTMessage
 
 
@@ -58,6 +60,14 @@ class MQTT5Client:
         self.ping_success = asyncio.Event()
         self.packet_futures = {}
 
+        # Connection state:
+        # - connected: set on CONNACK, cleared on any disconnect path.
+        #   Used for point-in-time checks in publish()/subscribe().
+        # - connection_lost: SET when the connection dies, CLEARED on
+        #   successful connect(). The reconnect supervisor waits on this.
+        self.connected = asyncio.Event()
+        self.connection_lost = asyncio.Event()
+
         # Message storage
         self.msg_available = asyncio.Event()
         self.msg_deque = deque(tuple(), MAX_MSGS_WAITING)
@@ -70,12 +80,40 @@ class MQTT5Client:
             return 1  # No packet id's in use yet and 0 is reserved for CONNECT
 
     async def connect(self):
+        # Close any previous connection first — after a ping-timeout
+        # teardown the old TCP socket may still be open
+        if self.connection:
+            try:
+                reader, writer = self.connection
+                reader.close()
+                writer.close()
+            except Exception:
+                pass
+            self.connection = None
+
         # TODO Though convenient, not compatible with CPython Protocol
         self.connection = await asyncio.open_connection(self.server,
                                                         self.port,
                                                         self.ssl)
         self.read_task = asyncio.create_task(self._read_loop())
-        await self._connect()
+        try:
+            await self._connect()
+        except Exception:
+            # Clean up the half-open connection on CONNACK failure/timeout
+            self.read_task.cancel()
+            reader, writer = self.connection
+            reader.close()
+            writer.close()
+            self.connection = None
+            raise
+
+        self.connected.set()
+        self.connection_lost.clear()
+        # Drop any stale messages or None sentinels from the previous
+        # connection — the new receive_loop starts with a clean slate
+        while self.msg_deque:
+            self.msg_deque.popleft()
+        self.msg_available.clear()
 
         logger.info("Keep alive interval: %s", self.keep_alive_interval)
         if self.keep_alive_interval:
@@ -97,29 +135,39 @@ class MQTT5Client:
         interval = self.keep_alive_interval / 3
         ping_attempt = 0
         logger.info("Starting ping loop")
-        while True:
-            if not ping_attempt:
-                await sleep(interval)
+        try:
+            while True:
+                if not ping_attempt:
+                    await sleep(interval)
 
-            write(encode_control_packet_fixed_header(PINGREQ, 0))
-            await drain()
-            logger.info("PINGREQ send")
-            
-            try:
-                await wait_for(ping_wait(), SYSTEM_ACK_TIMEOUT)
-                logger.info("Received PINGRESP")
-                ping_attempt = 0
-                if self.on_pong:
-                    self.on_pong()
-            except TimeoutError:
-                logger.warning("Ping timed out")
-                ping_attempt += 1
-                
-            if ping_attempt > 3:
-                logger.error("MQTT Keep Alive violated")
-                # TODO Error handling, reconnect?
+                write(encode_control_packet_fixed_header(PINGREQ, 0))
+                await drain()
+                logger.info("PINGREQ send")
 
-            ping_clear()
+                try:
+                    await wait_for(ping_wait(), SYSTEM_ACK_TIMEOUT)
+                    logger.info("Received PINGRESP")
+                    ping_attempt = 0
+                    if self.on_pong:
+                        self.on_pong()
+                except TimeoutError:
+                    logger.warning("Ping timed out")
+                    ping_attempt += 1
+
+                if ping_attempt > 3:
+                    logger.error("MQTT Keep Alive violated, connection lost")
+                    break
+
+                ping_clear()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Ping loop error: %s", e)
+
+        # Teardown on any non-cancellation exit: the connection is dead
+        self._teardown_connection()
+        if self.read_task:
+            self.read_task.cancel()
 
     async def _read_loop(self):
         readexactly = self.connection[0].readexactly
@@ -127,53 +175,78 @@ class MQTT5Client:
         publish_received = self._publish_received
         suback_received = self._suback_received
 
-        while True:
-            # Read control packet type to switch
-            header = (await readexactly(1))[0]
-            control_packet_type = decode_control_packet_type(header)
-            logger.debug("Start receiving control packet %s",
-                         control_packet_type)
+        try:
+            while True:
+                # Read control packet type to switch
+                header = (await readexactly(1))[0]
+                control_packet_type = decode_control_packet_type(header)
+                logger.debug("Start receiving control packet %s",
+                             control_packet_type)
 
-            # Read control packet remaining length VBI
-            length_vbi_idx = 0
-            length_vbi_buffer = bytearray(4)  # MQTT limits to at most 4 bytes
-            length_vbi_buffer[0] = (await readexactly(1))[0]
-            while length_vbi_buffer[length_vbi_idx] & 128:
-                length_vbi_idx += 1
-                length_vbi_buffer[length_vbi_idx] = (await readexactly(1))[0]
+                # Read control packet remaining length VBI
+                length_vbi_idx = 0
+                length_vbi_buffer = bytearray(4)  # MQTT limits to at most 4 bytes
+                length_vbi_buffer[0] = (await readexactly(1))[0]
+                while length_vbi_buffer[length_vbi_idx] & 128:
+                    length_vbi_idx += 1
+                    length_vbi_buffer[length_vbi_idx] = (await readexactly(1))[0]
 
-                if length_vbi_idx > 3:
-                    raise OverflowError(
-                        "Malformed Variable Byte Integer in control packet")
+                    if length_vbi_idx > 3:
+                        raise OverflowError(
+                            "Malformed Variable Byte Integer in control packet")
 
-            remaining_length = decode_VBI(length_vbi_buffer)
-            logger.debug("Reading %s remaining length",
-                         remaining_length)
-            control_packet_data = memoryview(
-                await readexactly(remaining_length))
+                remaining_length = decode_VBI(length_vbi_buffer)
+                logger.debug("Reading %s remaining length",
+                             remaining_length)
+                control_packet_data = memoryview(
+                    await readexactly(remaining_length))
 
-            try:
-                if control_packet_type == PINGRESP:
-                    ping_set()
-                    continue
-                if control_packet_type == PUBLISH:
-                    publish_received(header, control_packet_data)
-                    continue
-                if control_packet_type == CONNACK:
-                    self._connack_received(control_packet_data)
-                    continue
-                if control_packet_type == SUBACK:
-                    suback_received(control_packet_data)
-                    continue
-                if control_packet_type == DISCONNECT:
-                    self._disconnect_received(control_packet_data)
-                    continue
-            except Exception as e:
-                logger.exception("Failed parsing/handling control packet",
-                                  exc_info=e)
+                try:
+                    if control_packet_type == PINGRESP:
+                        ping_set()
+                        continue
+                    if control_packet_type == PUBLISH:
+                        publish_received(header, control_packet_data)
+                        continue
+                    if control_packet_type == CONNACK:
+                        self._connack_received(control_packet_data)
+                        continue
+                    if control_packet_type == SUBACK:
+                        suback_received(control_packet_data)
+                        continue
+                    if control_packet_type == DISCONNECT:
+                        self._disconnect_received(control_packet_data)
+                        continue
+                except Exception as e:
+                    logger.exception("Failed parsing/handling control packet",
+                                      exc_info=e)
 
-            logger.warning("Unknown MQTT control packet type %s",
-                            control_packet_type)
+                logger.warning("Unknown MQTT control packet type %s",
+                                control_packet_type)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Connection lost in read loop: %s", e)
+
+        # Teardown on any non-cancellation exit: the connection is dead.
+        # Also wake up msg_available so receive_loop can notice and exit.
+        self._teardown_connection()
+        if self.ping_task:
+            self.ping_task.cancel()
+
+    def _teardown_connection(self):
+        """Common state teardown when the connection dies. Called from
+        _read_loop and _ping_loop on error/timeout, and from close().
+
+        Pushes a None sentinel into the message deque so consume()
+        yields it and receive_loop can exit cleanly. Guarded against
+        double-teardown (e.g. both read and ping loop failing)."""
+        if self.connection_lost.is_set():
+            return  # Already torn down
+        self.connected.clear()
+        self.connection_lost.set()
+        self.msg_deque.append(None)  # Sentinel for consume()
+        self.msg_available.set()
 
     async def _connect(self, clean=True):
         _, writer = self.connection
@@ -269,8 +342,13 @@ class MQTT5Client:
     def _disconnect_received(self, disconnect_data):
         reason_code = disconnect_data[1]
         logger.info("Received server-side DISCONNECT reason=%s", reason_code)
-
-        await self.close(self_initiated=False)
+        # The broker will close the TCP connection after DISCONNECT; the
+        # read loop's next readexactly() will raise EOFError and trigger
+        # teardown there. Set the state now so waiters are notified
+        # immediately.
+        self._teardown_connection()
+        if self.ping_task:
+            self.ping_task.cancel()
 
     def _connack_received(self, connack_data):
         future = self.packet_futures[0]  # packet ID 0 reserved for CONNECT
@@ -288,6 +366,10 @@ class MQTT5Client:
         del self.packet_futures[0]  # packet ID 0 reserved for CONNECT
 
     async def subscribe(self, topic_filter):
+        if not self.connected.is_set():
+            raise MQTTNotConnected(
+                "Cannot subscribe to {}: not connected".format(topic_filter))
+
         _, writer = self.connection
         write = writer.write
         
@@ -343,6 +425,10 @@ class MQTT5Client:
         logger.warning("Unsubscribe not implemented yet")
 
     async def publish(self, msg: MQTTMessage):
+        if not self.connected.is_set():
+            raise MQTTNotConnected(
+                "Cannot publish to {}: not connected".format(msg.topic))
+
         _, writer = self.connection
 
         logger.info("Publishing %s", msg)
@@ -356,10 +442,13 @@ class MQTT5Client:
         msg = MQTTMessage.from_packed(header, publish_data)
         logger.info("Received message %s", msg)
 
-        self.msg_deque.appendleft(msg)
+        self.msg_deque.append(msg)
         self.msg_available.set()
 
     def consume(self):
+        """Async generator yielding received messages. Yields None as a
+        sentinel when the connection is lost — callers should break the
+        loop on None."""
         event = self.msg_available
         msg_deque = self.msg_deque
         class AsyncMsgGenerator:
@@ -368,7 +457,7 @@ class MQTT5Client:
 
             async def __anext__(self):
                 await event.wait()
-                msg = msg_deque.pop()
+                msg = msg_deque.popleft()
                 if not msg_deque:
                     event.clear()
 
@@ -381,16 +470,26 @@ class MQTT5Client:
         if self_initiated:
             pass # TODO Be kind to server, send DISCONNECT
 
+        self._teardown_connection()
+
         if self.ping_task:
             self.ping_task.cancel()
+            self.ping_task = None
         if self.read_task:
             self.read_task.cancel()
+            self.read_task = None
 
-        # Close connection
-        reader, writer = self.connection
-        reader.close()
-        writer.close()
-        await asyncio.gather(reader.wait_closed(), writer.wait_closed())
+        # Close connection (idempotent: safe if already closed)
+        if self.connection:
+            reader, writer = self.connection
+            reader.close()
+            writer.close()
+            try:
+                await asyncio.gather(reader.wait_closed(),
+                                     writer.wait_closed())
+            except Exception:
+                pass
+            self.connection = None
 
     async def __aexit__(self, exc_type, exc, tb):
         await self.close()
